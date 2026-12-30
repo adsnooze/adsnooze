@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="service_description">AdSnooze dims the picture and quiets commercials locally on your TV. It uses app changes for Auto-Start. Use the AdSnooze app or phone remote to control detection.</string>
+</resources>

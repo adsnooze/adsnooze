@@ -1,0 +1,55 @@
+# Signing material and local configuration
+adsnooze.keystore
+*.keystore
+*.keystore.*
+*.jks
+*.p12
+*.pfx
+*.pem
+*.key
+*.pk8
+*.pass
+.env
+.env.*
+local.properties
+key.properties
+adsnooze.properties
+
+# SDK, editor and build output
+build/
+*.apk
+*.idsig
+*.aab
+*.class
+.gradle/
+.idea/
+*.iml
+.DS_Store
+__pycache__/
+
+# Private inputs, diagnostics and local model exports
+/training/
+/crews/
+/ads/
+/models/
+*.bin
+*.voices
+*.pcm
+*.wav
+*.log
+*.log.*
+last_crash.txt
+adnet_*.csv
+*.npz
+*.npy
+*.pt
+*.tflite
+!/adnet_models/memory.tflite
+!/adnet_models/scratch.tflite
+!/adnet_models/semantic.tflite
+
+# Private relay identities and atomic writes
+pairings.json
+pairings.json.tmp.*
+
+adnet_models/aeff_v21_i8.aeff
