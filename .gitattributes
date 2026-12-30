@@ -2,6 +2,3 @@
 *.jar binary
 *.so binary
 *.tflite binary
-/AGENTS.md export-ignore
-/docs/ML_SPLIT_MANIFEST.md export-ignore
-/docs/OSS_EXPORT_CHECKLIST.md export-ignore

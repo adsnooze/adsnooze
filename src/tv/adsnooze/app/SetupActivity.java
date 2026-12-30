@@ -4,6 +4,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Build;
@@ -102,7 +103,8 @@ public class SetupActivity extends Activity {
         message = place(canvas, label("", 16, SUB, 400), 48, 122, 536, 24);
         wave = place(canvas, new Wave(this), 48, 159, 536, 28);
 
-        stepService = place(canvas, new SetupRow(this, ui, 22, "Open Accessibility Settings", "",
+        stepService = place(canvas, new SetupRow(this, ui, 22,
+                hasDirectAccessibilitySettings() ? "Open Accessibility Settings" : "Open TV Settings", "",
                 this::openServiceSettings).singleLine(), 48, 177, 536, 84);
         restricted = place(canvas, new SetupRow(this, ui, 18, "Is the switch grayed out?",
                 "Try it once, then open App Info and choose Allow restricted settings.",
@@ -136,8 +138,14 @@ public class SetupActivity extends Activity {
     }
 
     private void buildGuides(FrameLayout canvas) {
-        serviceGuide = guide(canvas, "In TV settings", 40,
-                "Choose AdSnooze", "Turn it on", "Press Back to return");
+        if (hasDirectAccessibilitySettings()) {
+            serviceGuide = guide(canvas, "In TV settings", 40,
+                    "Choose AdSnooze", "Turn it on", "Press Back to return");
+        } else {
+            serviceGuide = guide(canvas, "In TV settings", 50,
+                    "Open Device Preferences", "Open Accessibility",
+                    "Turn on AdSnooze", "Press Back to return");
+        }
         // Android 10 offers a plain Allow. Later versions name the choice below.
         captureGuide = guide(canvas, "When Android asks", 56,
                 "Audio: choose " + (Build.VERSION.SDK_INT >= 30 ? "While using the app" : "Allow"),
@@ -222,11 +230,29 @@ public class SetupActivity extends Activity {
 
     private void toast(String text) { Toast.makeText(this, text, Toast.LENGTH_LONG).show(); }
 
+    /** Some Android TV builds (e.g. Shield Android 11) route ACCESSIBILITY_SETTINGS to a stub toast. */
+    private boolean hasDirectAccessibilitySettings() {
+        ResolveInfo info = getPackageManager().resolveActivity(
+                new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), PackageManager.MATCH_DEFAULT_ONLY);
+        if (info == null || info.activityInfo == null) return false;
+        String pkg = info.activityInfo.packageName;
+        String cls = info.activityInfo.name;
+        return pkg != null && !pkg.contains("frameworkpackagestubs")
+                && (cls == null || !cls.contains("Stub"));
+    }
+
     private void openServiceSettings() {
+        if (hasDirectAccessibilitySettings()) {
+            try {
+                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                return;
+            } catch (RuntimeException ignored) { }
+        }
         try {
-            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            startActivity(new Intent(Settings.ACTION_SETTINGS));
+            toast("Open Device Preferences → Accessibility → AdSnooze");
         } catch (RuntimeException e) {
-            toast("Open TV Settings → Accessibility → AdSnooze");
+            toast("Open TV Settings → Device Preferences → Accessibility → AdSnooze");
         }
     }
 

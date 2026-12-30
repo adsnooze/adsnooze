@@ -85,10 +85,12 @@ final class UpdateCoordinator {
                     check(ctx, url, io);
                 }
             } catch (UpdateIO.IntegrityException mismatch) {
+                if (install) offer = null;
                 failed(ctx, "Update failed integrity check");
             } catch (InterruptedIOException interrupted) {
                 failed(ctx, "Update interrupted or timed out");
             } catch (GeneralSecurityException invalid) {
+                if (install) offer = null;
                 failed(ctx, "Update signature or package verification failed");
             } catch (Exception | LinkageError | StackOverflowError failure) {
                 // Network exceptions and JSON errors may contain private URLs. Never forward their messages.
