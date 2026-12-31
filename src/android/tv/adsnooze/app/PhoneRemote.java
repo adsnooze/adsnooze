@@ -34,6 +34,11 @@ final class PhoneRemote {
         if (cloud != null && cloud.isConnected()) control.execute(cloud::requestPairCode);
     }
 
+    void reconnectNow() {
+        RelayRemoteClient cloud = relay;
+        if (cloud != null) cloud.reconnectNow();
+    }
+
     String lanUrl() {
         LanRemoteServer lan = local;
         return lan != null && lan.isRunning() ? lan.pairingUrl() : null;

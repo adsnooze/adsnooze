@@ -5,6 +5,8 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -23,6 +25,7 @@ public class SnoozeService extends AccessibilityService {
     static final String DETECT_KEY = "detect_on";
     private static final String ACTION_AUTO = "tv.adsnooze.app.AUTO_DIM";
     private static volatile SnoozeService instance;
+    private static volatile Boolean cachedDetectOn;
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ScheduledThreadPoolExecutor worker = new ScheduledThreadPoolExecutor(1);
@@ -32,6 +35,7 @@ public class SnoozeService extends AccessibilityService {
     private DimController dim;
     private PhoneRemote remote;
     private RemoteButtonController remoteButton;
+    private ConnectivityManager.NetworkCallback netCallback;
     private boolean screenRegistered, autoRegistered, swallowBackUp;
     // Main announces sleep immediately. Only the worker can finish a wake after restoring audio.
     private volatile long sleepGeneration, recoveredGeneration;
@@ -64,7 +68,20 @@ public class SnoozeService extends AccessibilityService {
     };
 
     static boolean isConnected() { return instance != null; }
-    static boolean detectionOn(Context ctx) { return Store.intValue(ctx, DETECT_KEY, 0) == 1; }
+    static boolean detectionOn(Context ctx) {
+        Boolean cached = cachedDetectOn;
+        if (cached != null) return cached;
+        boolean on = Store.intValue(ctx, DETECT_KEY, 0) == 1;
+        cachedDetectOn = on;
+        return on;
+    }
+
+    static void forceStopCapture(Context ctx) {
+        cachedDetectOn = false;
+        Store.set(ctx, DETECT_KEY, "0");
+        AudioTap.requestReset();
+        try { ctx.stopService(new Intent(ctx, CaptureService.class)); } catch (RuntimeException ignored) { }
+    }
 
     static String foreground() {
         SnoozeService s = instance;
@@ -215,6 +232,7 @@ public class SnoozeService extends AccessibilityService {
                     recoveredGeneration = waking;
                 });
                 AudioTap.wake();
+                if (remote != null) remote.reconnectNow();
             }
         }
     };
@@ -249,6 +267,19 @@ public class SnoozeService extends AccessibilityService {
         f.addAction(Intent.ACTION_SCREEN_ON);
         registerCompat(screen, f);
         screenRegistered = true;
+        try {
+            ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+            if (cm != null) {
+                netCallback = new ConnectivityManager.NetworkCallback() {
+                    @Override public void onAvailable(Network network) {
+                        if (remote != null) remote.reconnectNow();
+                    }
+                };
+                cm.registerDefaultNetworkCallback(netCallback);
+            }
+        } catch (RuntimeException ignored) {
+            netCallback = null;
+        }
         if (Store.intValue(this, "debug_hooks", 0) == 1) {
             registerDebugReceiver(autoReceiver, new IntentFilter(ACTION_AUTO));
             autoRegistered = true;
@@ -340,8 +371,19 @@ public class SnoozeService extends AccessibilityService {
     @Override public void onDestroy() {
         if (instance == this) {
             instance = null;
+            cachedDetectOn = false;
             Store.set(this, DETECT_KEY, "0");
             AudioTap.requestReset();
+            if (CaptureService.running) {
+                try { stopService(new Intent(this, CaptureService.class)); } catch (RuntimeException ignored) { }
+            }
+        }
+        if (netCallback != null) {
+            try {
+                ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+                if (cm != null) cm.unregisterNetworkCallback(netCallback);
+            } catch (RuntimeException ignored) { }
+            netCallback = null;
         }
         if (screenRegistered) unregisterReceiver(screen);
         if (autoRegistered) unregisterReceiver(autoReceiver);
@@ -365,6 +407,7 @@ public class SnoozeService extends AccessibilityService {
     private void saveDetection(boolean on, String why) {
         if (!on) main.removeCallbacks(consentWatchdog);
         boolean wasOn = detectionOn(this);
+        cachedDetectOn = on;
         if (on && !wasOn) Store.set(this, "detect_on_since", String.valueOf(System.currentTimeMillis()));
         Store.set(this, DETECT_KEY, on ? "1" : "0");
         Store.log(this, "ad detection turned " + (on ? "on" : "off") + " (" + why + ")");

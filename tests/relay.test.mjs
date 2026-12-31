@@ -621,7 +621,6 @@ async function client(t, {failFirst = false, offline = false} = {}) {
     elements.set(id, el);
   }
   const $ = id => elements.get(id) ?? elements.get('cards').children.find(child => child.id === id);
-  $('mode').children = [];
   $('addCode').form = $('addTv');
   const document = {
     body:element(), getElementById:$, createElement:()=>element(), addEventListener() {},
@@ -989,13 +988,26 @@ test('Remote keeps the status anchored, the clock proportional and Support visib
   assert.match(body,/id="viewInfo"[^>]*>Show TV details/);
 });
 
-test('Break Audio selection uses the contrasting fill without an extra outline', async t => {
-  const tv = await pair();
-  t.after(() => tv.ws.close());
-  const {body} = await get('/r/'+tv.token);
-  const selected = body.match(/#mode \[aria-checked=true\]\{([^}]+)\}/)[1];
-  assert.match(selected, /background:var\(--selected\)/);
-  assert.doesNotMatch(selected, /--edge|border:|outline:|box-shadow:/);
+test('Lower Volume switch hides Break Volume when off or when TV volume is fixed', async t => {
+  const {$, frame, calls} = await client(t);
+  frame({volume_mode:'auto', audio_ducking:false, quiet_level:4, max_volume:15});
+  assert.equal($('volOn').getAttribute('aria-checked'), 'true');
+  assert.equal($('power').hidden, false);
+  assert.equal($('volS').textContent, 'Turn sound down during breaks');
+  assert.equal($('quietS').textContent, '0 mutes · 4 of 15');
+
+  frame({volume_mode:'auto', audio_ducking:true});
+  assert.equal($('volOn').getAttribute('aria-checked'), 'true');
+  assert.equal($('power').hidden, true);
+  assert.equal($('volS').textContent, 'Managed automatically for your TV/soundbar');
+
+  $('volOn').onclick();
+  await sleep(10);
+  assert.deepEqual(calls.slice(-1), [{action:'set_settings', body:{volume_mode:'picture'}}]);
+  frame({volume_mode:'picture', audio_ducking:false});
+  assert.equal($('volOn').getAttribute('aria-checked'), 'false');
+  assert.equal($('power').hidden, true);
+  assert.equal($('volS').textContent, 'Leave sound unchanged');
 });
 
 test('Remote control colors meet active, sleeping and restore contrast thresholds', async t => {

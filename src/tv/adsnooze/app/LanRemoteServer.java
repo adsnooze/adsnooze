@@ -89,9 +89,18 @@ public final class LanRemoteServer {
         return tokenHex;
     }
 
+    private static volatile String cachedLanIp;
+    private static volatile long cachedLanIpNs;
+
     String pairingUrl() {
-        String url = localUrl(boundPort());
-        return url == null ? null : url + "/?token=" + tokenHex;
+        long now = System.nanoTime();
+        String ip = cachedLanIp;
+        if (ip == null || now - cachedLanIpNs > 15_000_000_000L) {
+            ip = findLanIpv4();
+            cachedLanIp = ip;
+            cachedLanIpNs = now;
+        }
+        return ip == null ? null : "http://" + ip + ":" + boundPort() + "/?token=" + tokenHex;
     }
 
     public int boundPort() {
@@ -646,11 +655,11 @@ public final class LanRemoteServer {
                 + "const TOKEN='" + token + "';"
                 + "const el=(id)=>document.getElementById(id);"
                 + "const make=(tag,cls,value)=>{const e=document.createElement(tag);e.className=cls;if(value)e.textContent=value;return e;};"
-                + "let s={},tab='remote',busy=0,queued=false,apps=null,picks=new Set(),patch={},timer=0,note=0,report='';"
+                + "let s={},tab='remote',busy=0,queued=false,polling=false,apps=null,picks=new Set(),patch={},timer=0,note=0,report='';"
                 + "async function api(path,body){const r=await fetch('/api/'+path,{method:body?'POST':'GET',cache:'no-store',headers:{'X-AdSnooze-Token':TOKEN,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});if(!r.ok)throw Error(r.status);return r.json();}"
                 + "function toast(m){el('toast').textContent=m;el('toast').className='show';clearTimeout(note);note=setTimeout(()=>{el('toast').className='';},1800);}"
                 + "const flag=el('flag');let flagging=false;"
-                + "async function poll(){if(document.hidden||busy||queued)return;try{const next=await api('status');if(busy||queued)return;s=next;document.body.classList.add('live');el('link').textContent='● Local';render();}catch(e){document.body.classList.remove('live');flag.disabled=true;el('link').textContent='TV offline';}}"
+                + "async function poll(){if(document.hidden||busy||queued||polling)return;polling=true;try{const next=await api('status');if(busy||queued)return;s=next;document.body.classList.add('live');el('link').textContent='● Local';render();}catch(e){document.body.classList.remove('live');flag.disabled=true;el('link').textContent='TV offline';}finally{polling=false;}}"
                 + "async function act(path,body,saved){busy++;try{const r=await api(path,body||{});if(r.ok===false)toast(/asleep/.test(r.error)&&!/dimmed/.test(r.error)?'Your TV is asleep':/dimmed/.test(r.error)?'The screen is already dimmed':'That didn’t save. Try again.');else if(saved)toast(saved);return r;}catch(e){toast('Your TV didn’t answer');return{ok:false};}finally{busy--;poll();}}"
                 + "function set(key,value,wait){s[key]=patch[key]=value;render();queued=true;clearTimeout(timer);timer=setTimeout(()=>{const body=patch;patch={};queued=false;act('settings',body,'Saved ✓');},wait||0);}"
                 + "const flip=(e,on)=>e.setAttribute('aria-checked',String(!!on));"

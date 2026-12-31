@@ -14,6 +14,8 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.function.BiConsumer;
 
 import org.json.JSONException;
@@ -31,7 +33,7 @@ public final class RelayRemoteClient {
     public static final String DEFAULT_PATH = "/ws/tv";
 
     private static final int CONNECT_TIMEOUT_MS = 8_000;
-    private static final int READ_TIMEOUT_MS = 60_000;
+    private static final int READ_TIMEOUT_MS = 35_000;
 
     private final String host;
     private final int port;
@@ -50,7 +52,9 @@ public final class RelayRemoteClient {
     private volatile SSLSocket activeSocket;
     private final Object writeLock = new Object();
     private volatile OutputStream activeOut;
+    private volatile boolean wakeRequested;
     private Thread loopThread;
+    private ExecutorService cmdPool;
 
     static boolean validHost(String host) {
         if (host == null || host.length() > 253) return false;
@@ -152,6 +156,11 @@ public final class RelayRemoteClient {
     public synchronized void start() {
         if (running) return;
         running = true;
+        cmdPool = Executors.newFixedThreadPool(2, r -> {
+            Thread t = new Thread(r, "relay-cmd");
+            t.setDaemon(true);
+            return t;
+        });
         loopThread = new Thread(this::runLoop, "relay-remote");
         loopThread.setDaemon(true);
         loopThread.start();
@@ -164,6 +173,20 @@ public final class RelayRemoteClient {
         if (loopThread != null) {
             loopThread.interrupt();
             loopThread = null;
+        }
+        if (cmdPool != null) {
+            cmdPool.shutdownNow();
+            cmdPool = null;
+        }
+    }
+
+    /** Nudge reconnect on network change or TV wake without blocking the caller. */
+    public void reconnectNow() {
+        if (!running) return;
+        wakeRequested = true;
+        if (!connected) {
+            Thread t = loopThread;
+            if (t != null) t.interrupt();
         }
     }
 
@@ -181,15 +204,30 @@ public final class RelayRemoteClient {
     private void runLoop() {
         long backoffMs = 1_500L;
         while (running) {
+            wakeRequested = false;
+            long startedNs = System.nanoTime();
             try {
                 connectAndServe();
                 backoffMs = 1_500L;
+                if (running && (System.nanoTime() - startedNs) < 10_000_000_000L) {
+                    try { Thread.sleep(1_500L); } catch (InterruptedException ie) { if (!running) break; }
+                }
             } catch (Exception e) {
                 connected = false;
                 closeSocketQuietly();
                 if (!running) break;
-                try { Thread.sleep(backoffMs); } catch (InterruptedException ie) { break; }
-                backoffMs = Math.min(30_000L, backoffMs * 2L);
+                if (wakeRequested) {
+                    backoffMs = 1_500L;
+                    continue;
+                }
+                try {
+                    Thread.sleep(backoffMs);
+                } catch (InterruptedException ie) {
+                    if (!running) break;
+                    backoffMs = 1_500L;
+                    continue;
+                }
+                backoffMs = Math.min(10_000L, backoffMs * 2L);
             }
         }
         connected = false;
@@ -207,9 +245,10 @@ public final class RelayRemoteClient {
             tls.setServerNames(Collections.singletonList(new SNIHostName(host)));
         }
         sock.setSSLParameters(tls);
-        sock.connect(new InetSocketAddress(host, port), CONNECT_TIMEOUT_MS);
-        sock.setSoTimeout(READ_TIMEOUT_MS);
+        sock.setKeepAlive(true);
         sock.setTcpNoDelay(true);
+        sock.connect(new InetSocketAddress(host, port), CONNECT_TIMEOUT_MS);
+        sock.setSoTimeout(CONNECT_TIMEOUT_MS);
         sock.startHandshake();
 
         BufferedInputStream in = new BufferedInputStream(sock.getInputStream(), 4096);
@@ -237,6 +276,7 @@ public final class RelayRemoteClient {
             String line = readHeaderLine(in);
             if (line == null || line.isEmpty()) break;
         }
+        sock.setSoTimeout(READ_TIMEOUT_MS);
 
         // Register TV room with relay
         sendTextFrame(helloJson());
@@ -285,13 +325,15 @@ public final class RelayRemoteClient {
         closeSocketQuietly();
     }
 
-    private void handleMessage(String json) {
+    private void handleMessage(String json) throws IOException {
         try {
             JSONObject message = new JSONObject(json);
             String type = message.getString("type");
             if ("ready".equals(type) && !connected) {
                 String token = message.getString("token");
-                if (!validToken(token) || !message.getString("url").equals(origin + "/r/" + token)) return;
+                if (!validToken(token) || !message.getString("url").equals(origin + "/r/" + token)) {
+                    throw new IOException("Relay ready origin mismatch");
+                }
                 synchronized (this) {
                     if (!running) return;
                     if (!token.equals(roomToken) && onTokenAssigned != null) onTokenAssigned.accept(token, secretHex);
@@ -300,13 +342,23 @@ public final class RelayRemoteClient {
                     connected = true;
                 }
                 backend.log("Cloud remote ready");
-                pushStatusAsync();
+                ExecutorService pool = cmdPool;
+                if (pool != null && !pool.isShutdown()) pool.execute(this::pushStatusAsync);
+                else pushStatusAsync();
             } else if ("pair_code".equals(type) && isConnected()) {
                 Pairing next = parsePairing(message.getString("code"), message.getString("url"),
                         message.getLong("expires_at_ms"), message.getLong("expires_in_s"), System.currentTimeMillis());
                 if (next != null) pairing = next;
             } else if ("cmd".equals(type) && isConnected()) {
-                sendTextFrame(response(message).toString());
+                ExecutorService pool = cmdPool;
+                if (pool != null && !pool.isShutdown()) {
+                    pool.execute(() -> {
+                        try { sendTextFrame(response(message).toString()); }
+                        catch (JSONException | RuntimeException ignored) { }
+                    });
+                } else {
+                    sendTextFrame(response(message).toString());
+                }
             }
         } catch (JSONException | IllegalArgumentException ignored) {
             // Ignore malformed relay frames without losing the session.
@@ -393,8 +445,7 @@ public final class RelayRemoteClient {
     }
 
     private void sendFrame(int opcode, byte[] payload) {
-        OutputStream out = activeOut;
-        if (out == null) return;
+        if (activeOut == null) return;
         byte[] mask = new byte[4];
         rng.nextBytes(mask);
         int len = payload.length;
@@ -412,12 +463,16 @@ public final class RelayRemoteClient {
         frame.write(mask, 0, 4);
         for (int i = 0; i < len; i++) frame.write(payload[i] ^ mask[i & 3]);
         synchronized (writeLock) {
+            OutputStream out = activeOut;
+            if (out == null) return;
             try {
                 out.write(frame.toByteArray());
                 out.flush();
             } catch (IOException e) {
-                connected = false;
-                closeSocketQuietly();
+                if (out == activeOut) {
+                    connected = false;
+                    closeSocketQuietly();
+                }
             }
         }
     }

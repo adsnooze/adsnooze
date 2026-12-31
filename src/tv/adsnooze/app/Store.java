@@ -46,11 +46,16 @@ final class Store {
     private static final Object LOG_LOCK = new Object();
     private static final AtomicBoolean crashHandlerInstalled = new AtomicBoolean();
 
+    private static volatile File cachedBaseDir;
+
     /** The app's external files dir, or its internal one when external storage is unavailable. Never null. */
     static File baseDir(Context context) {
+        File cached = cachedBaseDir;
+        if (cached != null) return cached;
         File ext = context.getExternalFilesDir(null);
         File d = ext != null ? ext : context.getFilesDir();
         d.mkdirs();
+        if (ext != null) cachedBaseDir = d;
         return d;
     }
 
@@ -331,14 +336,18 @@ final class Store {
     // Never mutated once cached (writers copy it), so readers can't see half an update.
     private static Properties cache;
     private static String cachePath;
-    private static long cacheMtime = -1L, cacheLength = -1L;
+    private static long cacheMtime = -1L, cacheLength = -1L, cacheCheckedNs = 0L;
+    private static final long STAT_TTL_NS = 1_500_000_000L;
 
-    /** Cached; re-read when the file changes (it can also be edited over adb). Callers hold the class lock. */
+    /** Cached; re-checks external edits at most every 1.5 s to avoid Android 12 FUSE stat storms. */
     private static Properties read(Context context) {
+        long now = System.nanoTime();
+        if (cache != null && now - cacheCheckedNs < STAT_TTL_NS) return cache;
         File f = file(context);
         String path = f.getPath();
         boolean exists = f.exists();
         long mtime = exists ? f.lastModified() : 0L, length = exists ? f.length() : 0L;
+        cacheCheckedNs = now;
         if (cache != null && path.equals(cachePath) && mtime == cacheMtime && length == cacheLength) return cache;
         Properties p = new Properties();
         if (exists) {
@@ -380,6 +389,7 @@ final class Store {
         cachePath = f.getPath();
         cacheMtime = f.lastModified();
         cacheLength = f.length();
+        cacheCheckedNs = System.nanoTime();
         return true;
     }
 }

@@ -426,6 +426,7 @@ class WsConn {
     this._sendFrame(0x8, p);
     this._cleanup();
     try { this.socket.end(); } catch { /* ignore */ }
+    setTimeout(() => { try { this.socket.destroy(); } catch {} }, 1000).unref();
   }
 
   _cleanup() {
@@ -457,22 +458,22 @@ setInterval(() => {
   const now = Date.now();
   for (const room of rooms.values()) {
     if (room.tv) {
-      if (now - room.tv.lastPong > 75_000) room.tv.close(1001, 'Ping timeout');
+      if (now - room.tv.lastPong > 40_000) room.tv.close(1001, 'Ping timeout');
       else room.tv.ping();
     }
     for (const p of room.phones) {
-      if (now - p.lastPong > 75_000) p.close(1001, 'Ping timeout');
+      if (now - p.lastPong > 40_000) p.close(1001, 'Ping timeout');
       else p.ping();
     }
   }
-}, 25_000).unref();
+}, 15_000).unref();
 
 function broadcastToPhones(room, msg) {
   for (const p of room.phones) p.sendJson(msg);
 }
 
 function tvAnswering(room) {
-  return !!room.tv && room.misses < 2;
+  return !!room.tv && room.misses < 4;
 }
 
 function shareStatus(room, status) {
@@ -567,8 +568,11 @@ setInterval(() => {
   for (const room of rooms.values()) {
     if (!room.tv || room.pending.size || ![...room.phones].some((p) => p.watching)) continue;
     sendTvCommand(room, 'get_status', {}).then((res) => {
-      // A TV that lost power leaves its socket open for a minute. Two silent polls are enough to say so.
-      if (!res.ok && room.tv && ++room.misses === 2) broadcastToPhones(room, { type: 'tv_online', connected: false });
+      // Four silent polls (~20s) mean the TV link is wedged; notify phones and force a fresh TV socket.
+      if (!res.ok && room.tv && ++room.misses >= 4) {
+        broadcastToPhones(room, { type: 'tv_online', connected: false });
+        room.tv.close(4001, 'TV unresponsive');
+      }
     });
   }
 }, LIVE_POLL_MS).unref();
@@ -644,6 +648,14 @@ function handleTvWs(req, socket) {
       if (room.tv) {
         const prev = room.tv;
         room.tv = null;
+        clearTimeout(room.nudgeTimer);
+        room.nudgeTimer = null;
+        clearPairCode(room);
+        for (const [, p] of room.pending) {
+          clearTimeout(p.timer);
+          p.resolve({ ok: false, error: 'TV reconnected' });
+        }
+        room.pending.clear();
         prev._cleanup();
         try { prev.socket.destroy(); } catch {}
       }
@@ -694,6 +706,8 @@ function handleTvWs(req, socket) {
         const reply = { ok: !!msg.ok, error: msg.error || null, status: msg.status || boundRoom.lastStatus, diag: msg.diag || null };
         for (const field of REPLY_FIELDS) if (msg[field] !== undefined) reply[field] = msg[field];
         p.resolve(reply);
+      } else if (msg.status) {
+        shareStatus(boundRoom, msg.status);
       }
     }
   }, () => {
@@ -1786,11 +1800,7 @@ main{margin-inline:-16px}
 #dark::-moz-range-track{background:var(--fill);height:6px;border-radius:10px}
 #dark::-webkit-slider-thumb{margin-top:-8px;appearance:none;width:22px;height:22px;border-radius:50%;background:var(--text)}
 #dark::-moz-range-thumb{width:22px;height:22px;border:0;border-radius:50%;background:var(--text)}
-#mode,#quiet{display:flex;background:var(--well);border-radius:10px}
-#mode{margin:8px 0}
-#mode button{flex:1;color:var(--sub);font-size:14px;border:3px solid transparent;border-radius:10px}
-#mode [aria-checked=true]{background:var(--selected) padding-box;color:var(--text)}
-#quiet{flex:none;width:140px;gap:0;margin-block:-6px}
+#quiet{display:flex;background:var(--well);border-radius:10px;flex:none;width:140px;gap:0;margin-block:-6px}
 #quiet button{width:48px;display:grid;place-items:center;border-radius:10px}
 output{width:44px;text-align:center;font-size:18px;font-weight:500}
 #test{font-weight:500}
@@ -1946,11 +1956,8 @@ header{min-height:calc(44px + env(safe-area-inset-top))}
         <h2>During a break</h2>
         <div class="group">
           <label class="row stack"><span id="darkV">99%</span>Darkness<input id="dark" type="range" min="0" max="100" step="1" value="99" style="--pct:99%" aria-label="Darkness"><small class="grouping" aria-hidden="true">0%<span>100%</span></small></label>
-          <div class="row stack"><span id="modeL">Break Audio</span>
-            <div id="mode" role="radiogroup" aria-labelledby="modeL" aria-describedby="modeS"><button role="radio" data-v="auto">Auto</button><button role="radio" data-v="duck">Duck</button><button role="radio" data-v="picture">Picture</button></div>
-            <small id="modeS"></small>
-          </div>
-          <div class="row" id="power"><span>Quiet Volume<small id="quietS"></small></span>
+          <label class="row"><span>Lower Volume<small id="volS"></small></span><button class="sw" id="volOn" role="switch" aria-label="Lower Volume"></button></label>
+          <div class="row" id="power"><span>Break Volume<small id="quietS"></small></span>
             <fieldset id="quiet"><button data-d="-1" aria-label="Quieter">${icon('M5 12h14')}</button><output>4</output><button data-d="1" aria-label="Louder">${icon('M5 12h14m-7-7v14')}</button></fieldset></div>
           <button class="row" id="test">Test 5-Second Dim</button>
         </div>
@@ -2167,8 +2174,6 @@ function toast(message, bad) {
 }
 
 const appName = s => s.foreground_label || s.foreground_app?.split('.').pop() || '';
-const modes = {auto:'Lowers the volume, then restores it.', duck:'Apps play softer. Best with soundbars.', picture:'Leaves the sound on.'};
-const keys = Object.keys(modes);
 const flag = $('flag');
 let flagging = false, lastView, dimStart, clockTimer;
 const attr = (el, key, value) => {
@@ -2217,7 +2222,7 @@ function render() {
   const enabled = live && !asleep && s.detection_on && s.capture_running && !s.capture_blocked;
   const chosen = s.auto_arm_apps?.length || s.auto_arm_count || 0;
   const [title, sub] = banner(s);
-  const mode = keys.includes(s.volume_mode) ? s.volume_mode : 'auto';
+  const volOn = s.volume_mode !== 'picture' && s.volume_mode !== 'none';
   const dim = live && !asleep && !!s.dimmed;
   const liveViz = enabled && !!s.audio_live;
   vizFeed(s, liveViz, dim);
@@ -2226,7 +2231,7 @@ function render() {
   else dimStart ??= held.has('dimmed') ? performance.now() : seenAt - s.dimmed_ms;
   // Exclude volatile meter samples from the Remote view. Always keep the latest TV snapshot.
   const view = [link, booting, asleep, s.audio_live, title, sub, dim, s.capture_blocked, s.capture_running, s.detection_on,
-    chosen, s.auto_arm_enabled, s.dim_percent, mode, s.audio_ducking, s.quiet_level,
+    chosen, s.auto_arm_enabled, s.dim_percent, volOn, s.audio_ducking, s.quiet_level, s.max_volume,
     s.dim_badge, s.dim_logo, s.snooze_halftime, !!s.update_available, support, testing, flagging, dimStart];
   if (appsOpen) renderApps(s);
   if (tab === 'diagnostics') support?.render(s);
@@ -2282,17 +2287,14 @@ function render() {
   dark.style.setProperty('--pct', value + '%');
   attr(dark, 'aria-valuetext', value + '%');
   text($('darkV'), value + '%');
-  const mLabel = mode === 'duck' ? 'Duck' : mode === 'picture' ? 'Picture' : 'Auto';
-  text($('prefSum'), value + '% dark · ' + mLabel + (mode === 'auto' ? ' · Vol ' + (s.quiet_level ?? 4) : ''));
-  for (const b of $('mode').children) {
-    flip(b, b.dataset.v === mode);
-    attr(b,'tabindex',b.dataset.v === mode ? 0 : -1);
-  }
-  text($('modeS'), modes[mode]);
-  lock($('quiet'), mode !== 'auto');
-  text($('quiet').querySelector('output'), s.quiet_level ?? 4);
-  text($('quietS'), mode !== 'auto' ? 'Not used with ' + (mode === 'duck' ? 'Duck' : 'Picture')
-    : s.audio_ducking ? 'Fixed volume. Apps play softer.' : 'During a break');
+  const fixed = !!s.audio_ducking, ql = s.quiet_level ?? 4, mx = s.max_volume ?? 15;
+  text($('prefSum'), value + '% dark · ' + (!volOn ? 'Sound on' : fixed ? 'Auto volume' : 'Vol ' + ql));
+  flip($('volOn'), volOn);
+  text($('volS'), !volOn ? 'Leave sound unchanged' : fixed ? 'Managed automatically for your TV/soundbar' : 'Turn sound down during breaks');
+  $('power').hidden = !volOn || fixed;
+  lock($('quiet'), !volOn || fixed);
+  text($('quiet').querySelector('output'), ql);
+  text($('quietS'), '0 mutes · ' + ql + ' of ' + mx);
 }
 
 $('dim').onclick = () => {
@@ -2330,15 +2332,7 @@ for (const el of all('.arm')) el.onclick = () => {
   setting('auto_arm_enabled', on);
 };
 $('dark').oninput = () => setting('dim_percent', $('dark').valueAsNumber, 260);
-$('mode').onclick = (e) => { const v = e.target.dataset.v; if (v && v !== state().volume_mode) { buzz(); setting('volume_mode', v); } };
-$('mode').onkeydown = (e) => {
-  const d = {ArrowRight:1,ArrowDown:1,ArrowLeft:-1,ArrowUp:-1}[e.key];
-  if (!d) return;
-  e.preventDefault();
-  const v = keys[(keys.indexOf(state().volume_mode) + d + 3) % 3];
-  setting('volume_mode', v);
-  $('mode').querySelector('[data-v=' + v + ']').focus();
-};
+$('volOn').onclick = () => { const c = state().volume_mode; buzz(); setting('volume_mode', c === 'picture' || c === 'none' ? 'auto' : 'picture'); };
 
 function nudge(d) {
   const s = state(), next = Math.max(0, Math.min(s.max_volume || 15, (s.quiet_level ?? 4) + d));
@@ -2628,8 +2622,19 @@ $('tabs').onkeydown = e => {
   if (d) { e.preventDefault(); const n = tabs[(tabs.indexOf(tab) + d + 3) % 3]; go(n); $('tab-' + n).focus(); }
 };
 $('retry').onclick = () => location.reload();
-document.addEventListener('visibilitychange', () => { watch(); if (!document.hidden && link !== 'gone') { wait = 600; connect(); tick(); vizStart(); support?.resume(); } });
-addEventListener('online', () => { if (link !== 'gone') connect(); });
+function checkFresh() {
+  if (document.hidden || link === 'gone') return;
+  parked = false;
+  if (ws && ws.readyState === 1) {
+    const snap = seenAt;
+    setTimeout(() => { if (!document.hidden && ws && ws.readyState === 1 && seenAt === snap) { ws.close(); ws = null; connect(); } }, 4000);
+  } else {
+    wait = 600;
+    connect();
+  }
+}
+document.addEventListener('visibilitychange', () => { watch(); if (!document.hidden && link !== 'gone') { checkFresh(); tick(); vizStart(); support?.resume(); } });
+addEventListener('online', () => { checkFresh(); });
 addEventListener('pagehide', () => {
   parked = true;
   failPending();

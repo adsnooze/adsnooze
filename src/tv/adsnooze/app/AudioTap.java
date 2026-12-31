@@ -392,7 +392,7 @@ final class AudioTap {
     }
 
     private void readLoop(CaptureSession s) {
-        try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_AUDIO); } catch (RuntimeException ignored) { }
+        try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_MORE_FAVORABLE); } catch (RuntimeException ignored) { }
         Block blk = null;
         long nextSeq = 0L;
         try {
@@ -694,8 +694,6 @@ final class AudioTap {
     private void process(Block blk, AudioManager am) {
         final short[] block = blk.pcm;
         final int len = block.length;
-        // Analyze pre-gain 16-band spectrum before duck compensation mutates PCM
-        analyzeSpectrum(block, len);
         int peak = peakSq;
         long sq = 0L, lSq = 0L, rSq = 0L, mSq = 0L, sSq = 0L, lrDot = 0L;
         final float g = blk.gain;
@@ -713,7 +711,9 @@ final class AudioTap {
                 mSq += (long) m * m;
                 sSq += (long) s * s;
             }
+            if (sq > 0L) analyzeSpectrum(block, len);
         } else {
+            analyzeSpectrum(block, len);
             for (int i = 0; i + 1 < len; i += 2) {
                 final int l = block[i], r = block[i + 1];
                 final int lp = l * l, rp = r * r;

@@ -42,7 +42,7 @@ public class SetupActivity extends Activity {
     private final TextView[] letters = new TextView[4];
     private FrameLayout phone, code, serviceGuide, captureGuide;
     private Wave wave;
-    private SetupRow stepService, restricted, stepCapture, detection, autoArm, test, compat, updates, diagnostics;
+    private SetupRow stepService, restricted, stopCapture, stepCapture, detection, autoArm, test, compat, updates, diagnostics;
     private ImageView qrTile;
     private String shownQrUrl, failedQrUrl, armKey, armNames;
     private RelayRemoteClient.Pairing displayedPairing;
@@ -110,6 +110,13 @@ public class SetupActivity extends Activity {
                 "Try it once, then open App Info and choose Allow restricted settings.",
                 this::openAppInfo), 48, 271, 536, 72);
         ui.fitLine(restricted.sub, 14);
+        stopCapture = place(canvas, new SetupRow(this, ui, 18, "Stop Listening",
+                "Turn off background audio capture right now",
+                () -> {
+                    SnoozeService.forceStopCapture(this);
+                    toast("Stopped listening");
+                    refresh();
+                }), 48, 355, 536, 72);
         stepCapture = place(canvas, new SetupRow(this, ui, 22, "Allow Audio Capture", "",
                 this::requestCapture).singleLine(), 48, 177, 536, 84);
         note = place(canvas, ui.text("Android’s warning sounds broad. AdSnooze only listens for commercials, "
@@ -287,6 +294,23 @@ public class SetupActivity extends Activity {
         Stage next = !now.connected ? Stage.SERVICE
                 : !now.capture && (!audioAllowed || retryCapture) ? Stage.CAPTURE : Stage.READY;
         if (stage != next) enter(next);
+        if (stage == Stage.SERVICE) {
+            boolean showStop = now.capture || now.detection;
+            if ((stopCapture.getVisibility() == View.VISIBLE) != showStop) {
+                available(stopCapture, showStop);
+                boolean helper = Build.VERSION.SDK_INT >= 33;
+                SetupRow above = helper ? restricted : stepService;
+                if (showStop) {
+                    link(above, helper ? stepService : null, stopCapture, null, null);
+                    link(stopCapture, above, diagnostics, null, null);
+                    link(diagnostics, stopCapture, null, null, null);
+                } else {
+                    link(above, helper ? stepService : null, diagnostics, null, null);
+                    link(diagnostics, above, null, null, null);
+                }
+            }
+            return;
+        }
         if (stage != Stage.READY) return;
 
         Set<String> armed = Store.autoArmApps(this);
@@ -337,6 +361,7 @@ public class SetupActivity extends Activity {
 
         available(stepService, service);
         available(restricted, helper);
+        available(stopCapture, false);
         available(stepCapture, next == Stage.CAPTURE);
         available(detection, ready);
         available(autoArm, ready);
