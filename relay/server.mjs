@@ -1061,7 +1061,7 @@ const MANIFEST_JSON = JSON.stringify({
 
 const HEAD = String.raw`<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0e1215"><meta name="color-scheme" content="dark">
 <meta name="description" content="AdSnooze TV remote"><meta name="robots" content="noindex"><meta name="format-detection" content="telephone=no">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Snooze Remote">
@@ -1189,7 +1189,7 @@ ${MARK}
     <form id="f"><input id="c" class="mc" ${PAIR_INPUT}>${PAIR_BUTTON}</form>
   </div>
 </div>
-</main><script>
+</main><footer style="max-width:396px;margin:20px auto 0;font-size:13px"><a href="https://adsnooze.tv/privacy" style="color:var(--sub);display:inline-block;padding:12px 0">Privacy &amp; Accessibility</a></footer><script>
 ${PAIR_SCRIPT}
 pairForm(document.getElementById('c'));
 const list = loadTvs(), box = document.getElementById('tvs');
@@ -1715,7 +1715,7 @@ html,body{height:100%;overflow:hidden;overscroll-behavior:none;touch-action:mani
 body{position:fixed;inset:0;height:100dvh;display:flex;flex-direction:column;padding:0 max(16px,env(safe-area-inset-right)) 0 max(16px,env(safe-area-inset-left));max-width:584px;margin:0 auto}
 header{position:sticky;top:0;z-index:10;width:100%;background:var(--bg);display:flex;align-items:center;gap:8px;flex:none;min-height:calc(56px + env(safe-area-inset-top));padding-top:env(safe-area-inset-top)}
 h1,main,section,fieldset,.scroll,#panels>div{min-width:0;min-height:0}
-h1,#tvBtn,nav,nav button,#dim,#flag,#quiet{display:flex;align-items:center;justify-content:center;gap:8px}
+h1,#tvBtn,nav>[role=tablist],nav button,#dim,#flag,#quiet{display:flex;align-items:center;justify-content:center;gap:8px}
 h1>svg{width:32px;height:32px}
 svg{flex:none;width:20px;height:20px}
 .icon{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
@@ -1770,8 +1770,6 @@ main{margin-inline:-16px}
 [aria-checked=true].sw:before,[aria-checked=true] .sw:before{background:var(--set)}
 [aria-checked=true].sw:after,[aria-checked=true] .sw:after{transform:translateX(10px)}
 .asleep,.away{--set:var(--sleep)}
-#actions,#liveCtl,#settings,#filters,#list,#panels{transition:opacity .2s}
-.away #actions,.away #liveCtl,.away #settings,.away #filters,.away #list,.away #panels{opacity:.52}
 .away .sw:after{background:var(--sub)}
 #toSettings svg,#openApps svg{color:var(--sub)}
 #appsSheet{display:none;flex-direction:column;height:86dvh;max-height:86dvh;overflow:hidden}
@@ -1802,16 +1800,18 @@ nav button{flex:1;font-size:12px;line-height:16px;color:var(--sub);flex-directio
 nav [aria-selected=true]{color:var(--text)}
 #tab-diagnostics{position:relative}
 #tab-diagnostics.upd:after{content:"";position:absolute;top:10px;left:calc(50% + 9px);width:7px;height:7px;border-radius:50%;background:var(--on);box-shadow:0 0 0 2px var(--bg)}
-#a2hs{margin-bottom:8px;padding:6px 12px;min-height:0;flex:none}
-#a2hs button{flex:none;padding:0 6px;color:var(--on)}
-#a2hs #aX{color:var(--sub);font-size:18px}
+#a2hs{margin:0 0 8px;padding:8px 12px;min-height:0;flex:none;background:var(--glass);border-color:var(--set)}
+#a2hs span{flex:1}
+#a2hs button{flex:none;padding:0 10px;min-height:36px;background:var(--set)}
+#a2hs #aX{background:none;padding:0;min-width:44px;color:var(--sub);font-size:18px}
+@media(forced-colors:active){.sw:before,.sw:after{border:1px solid}}
 #filters input{margin-top:12px}
 .grouping h2{margin:0}
 #filters{flex:none}
 #only,#recheck,dialog .row button:not(.grow){font-size:14px;color:var(--sub);flex:none}
 #tvClose,#appsClose{min-width:44px}
 #recheck{margin-block:-6px}
-#only{color:var(--on)}
+#only,#a2hs svg{color:var(--on)}
 #cards h2{margin-top:16px}
 #none:not(:empty){padding-top:16px}
 #panels>div+div{margin-top:28px}
@@ -1945,7 +1945,7 @@ header{min-height:calc(44px + env(safe-area-inset-top))}
       <div>
         <h2>During a break</h2>
         <div class="group">
-          <label class="row stack"><span id="darkV">99%</span>Darkness<input id="dark" type="range" min="90" max="100" step="1" value="99" style="--pct:90%" aria-label="Darkness"><small class="grouping" aria-hidden="true">90%<span>100%</span></small></label>
+          <label class="row stack"><span id="darkV">99%</span>Darkness<input id="dark" type="range" min="0" max="100" step="1" value="99" style="--pct:99%" aria-label="Darkness"><small class="grouping" aria-hidden="true">0%<span>100%</span></small></label>
           <div class="row stack"><span id="modeL">Break Audio</span>
             <div id="mode" role="radiogroup" aria-labelledby="modeL" aria-describedby="modeS"><button role="radio" data-v="auto">Auto</button><button role="radio" data-v="duck">Duck</button><button role="radio" data-v="picture">Picture</button></div>
             <small id="modeS"></small>
@@ -2006,12 +2006,12 @@ header{min-height:calc(44px + env(safe-area-inset-top))}
   </fieldset>
 </section>
 </main>
-<div id="a2hs" class="group row" hidden><span><b>Add to Home Screen</b><small id="aT"></small></span><button id="aGo" hidden>Install</button><button id="aX" aria-label="Dismiss">×</button></div>
-<nav role="tablist" aria-label="Remote control">
+<aside id="a2hs" class="group row" aria-label="Add to Home Screen" hidden>${icon('M12 3v11m-4-7 4-4 4 4M5 14v5h14v-5')}<span><b>Add to Home Screen</b><small id="aT"></small></span><button id="aGo" hidden>Install</button><button id="aX" aria-label="Dismiss">×</button></aside>
+<nav aria-label="Remote control"><div id="tabs" role="tablist">
   <button role="tab" id="tab-remote" aria-controls="remote">${icon('M9 2h6q3 0 3 3v14q0 3-3 3H9q-3 0-3-3V5q0-3 3-3ZM15 9a3 3 0 1 1-6 0 3 3 0 0 1 6 0m-5 8h4')}Remote</button>
   <button role="tab" id="tab-prefs" aria-controls="prefs">${icon('M4 7h10m4 0h2M4 17h4m4 0h8M14 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M8 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0')}Settings</button>
   <button role="tab" id="tab-diagnostics" aria-controls="diagnostics">${icon('M2 12h5l3-8 4 16 3-8h5')}System</button>
-</nav>
+</div></nav>
 <div id="gone" role="alert" hidden><h2>TV link unavailable</h2><p>Open AdSnooze on your TV and scan the QR code to reconnect.</p><button id="retry">Try again</button><button id="goneSwitch">Switch TV / Enter Code</button></div>
 <dialog id="appsSheet" aria-label="Auto-Start Apps">
   <div class="grouping"><h2>Auto-Start Apps</h2><button id="appsClose">Done</button></div>
@@ -2279,7 +2279,7 @@ function render() {
   flip($('ht'), s.snooze_halftime);
   const dark = $('dark'), value = s.dim_percent ?? 99;
   dark.value = value;
-  dark.style.setProperty('--pct', (value - 90) * 10 + '%');
+  dark.style.setProperty('--pct', value + '%');
   attr(dark, 'aria-valuetext', value + '%');
   text($('darkV'), value + '%');
   const mLabel = mode === 'duck' ? 'Duck' : mode === 'picture' ? 'Picture' : 'Auto';
@@ -2623,8 +2623,11 @@ remember(ROOM);
 for (const id of tabs) $('tab-' + id).onclick = () => {
   if (id !== tab) { buzz(); go(id); }
 };
+$('tabs').onkeydown = e => {
+  const d = {ArrowRight:1,ArrowLeft:-1}[e.key];
+  if (d) { e.preventDefault(); const n = tabs[(tabs.indexOf(tab) + d + 3) % 3]; go(n); $('tab-' + n).focus(); }
+};
 $('retry').onclick = () => location.reload();
-document.addEventListener('gesturestart', e => e.preventDefault());
 document.addEventListener('visibilitychange', () => { watch(); if (!document.hidden && link !== 'gone') { wait = 600; connect(); tick(); vizStart(); support?.resume(); } });
 addEventListener('online', () => { if (link !== 'gone') connect(); });
 addEventListener('pagehide', () => {

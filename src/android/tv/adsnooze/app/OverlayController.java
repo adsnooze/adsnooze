@@ -13,6 +13,7 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import java.util.Locale;
@@ -22,6 +23,7 @@ import java.util.Random;
 final class OverlayController {
     static final float DEFAULT_DIM = 0.99f;
     private static final float BASE_LOGO_ALPHA = 0.34f;
+    private static final float CORNER_ALPHA = 0.36f;
     private static final float WALL_HIT_ALPHA = 0.55f;
     private static final float CORNER_HIT_ALPHA = 0.80f;
     private static final int DRIFT_X = 18, DRIFT_Y = 10, TIMER_GAP = 12;
@@ -36,6 +38,7 @@ final class OverlayController {
     private FrameLayout layer;
     private WindowManager.LayoutParams params;
     private ImageView bounceLogo;
+    private LinearLayout cornerBadge;
     private TextView badge;
     private ValueAnimator fade;
     private TimeAnimator bounce;
@@ -53,6 +56,11 @@ final class OverlayController {
     }
 
     boolean show(long started) {
+        startMs = started;
+        if (Store.dimLevel(ctx, DEFAULT_DIM) <= 0f) {
+            if (layer != null) hide();
+            return true;
+        }
         if (layer == null) {
             ui = new SetupViews(ctx);
             layer = new FrameLayout(ctx);
@@ -70,14 +78,28 @@ final class OverlayController {
                 layer.addView(bounceLogo, new FrameLayout.LayoutParams(side, side, Gravity.TOP | Gravity.START));
             }
 
-            badge = ui.number("", 20, SetupViews.SUB, 500);
-            badge.setAlpha(0.70f);
+            cornerBadge = new LinearLayout(ctx);
+            cornerBadge.setOrientation(LinearLayout.HORIZONTAL);
+            cornerBadge.setGravity(Gravity.CENTER_VERTICAL);
+            cornerBadge.setAlpha(CORNER_ALPHA);
+            if (logoRes != 0) {
+                ImageView mark = new ImageView(ctx);
+                mark.setImageResource(logoRes);
+                mark.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                int markSide = ui.px(16);
+                LinearLayout.LayoutParams markLp = new LinearLayout.LayoutParams(markSide, markSide);
+                markLp.setMarginEnd(ui.px(7));
+                cornerBadge.addView(mark, markLp);
+            }
+            badge = ui.number("", 16, SetupViews.SUB, 400);
+            badge.setLetterSpacing(0.03f);
+            cornerBadge.addView(badge);
             FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                     Gravity.BOTTOM | Gravity.END);
             corner.setMarginEnd(ui.px(48));
             corner.bottomMargin = ui.px(27);
-            layer.addView(badge, corner);
+            layer.addView(cornerBadge, corner);
 
             params = new WindowManager.LayoutParams(
                     WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
@@ -93,6 +115,7 @@ final class OverlayController {
                 Store.log(ctx, "overlay failed: " + e);
                 layer = null;
                 bounceLogo = null;
+                cornerBadge = null;
                 badge = null;
                 params = null;
                 return false;
@@ -100,22 +123,29 @@ final class OverlayController {
             bouncePlaced = false;
             gleamDurationMs = 0L;
         }
-        startMs = started;
         updateAlpha();
         return true;
     }
 
     void updateAlpha() {
-        if (layer == null) return;
+        float dim = Store.dimLevel(ctx, DEFAULT_DIM);
+        if (dim <= 0f) {
+            if (layer != null) hide();
+            return;
+        }
+        if (layer == null) {
+            show(startMs > 0L ? startMs : SystemClock.elapsedRealtime());
+            return;
+        }
         boolean showBadge = Store.intValue(ctx, "dim_badge", 1) == 1;
         boolean showLogo = Store.dimLogo(ctx);
-        badge.setVisibility(showBadge ? View.VISIBLE : View.GONE);
+        cornerBadge.setVisibility(showBadge ? View.VISIBLE : View.GONE);
         if (bounceLogo != null) bounceLogo.setVisibility(showLogo ? View.VISIBLE : View.GONE);
         main.removeCallbacks(tick);
         if (showBadge) updateTimer();
         if (showLogo) startBounce();
         else stopBounce();
-        animate(Store.dimLevel(ctx, DEFAULT_DIM), false);
+        animate(dim, false);
     }
 
     private void startBounce() {
@@ -177,9 +207,9 @@ final class OverlayController {
 
         // Reserve the timer's entire drift envelope, even when it is at the far corner.
         // Reflect at the nearer edge so the logo can still reach the rest of both walls.
-        if (badge.getVisibility() == View.VISIBLE && badge.getWidth() > 0) {
-            float limitX = badge.getLeft() - ui.px(DRIFT_X + TIMER_GAP) - lw;
-            float limitY = badge.getTop() - ui.px(DRIFT_Y + TIMER_GAP) - lh;
+        if (cornerBadge != null && cornerBadge.getVisibility() == View.VISIBLE && cornerBadge.getWidth() > 0) {
+            float limitX = cornerBadge.getLeft() - ui.px(DRIFT_X + TIMER_GAP) - lw;
+            float limitY = cornerBadge.getTop() - ui.px(DRIFT_Y + TIMER_GAP) - lh;
             if (logoX > limitX && logoY > limitY) {
                 if (logoX - limitX < logoY - limitY) {
                     logoX = limitX;
@@ -231,11 +261,9 @@ final class OverlayController {
         long seconds = Math.max(0, (SystemClock.elapsedRealtime() - startMs) / 1000);
         // Move within an 18 × 10 patch once a minute to limit OLED wear.
         int corner = (int) ((seconds / 60) % 4);
-        badge.setTranslationX(corner == 1 || corner == 2 ? -ui.px(DRIFT_X) : 0);
-        badge.setTranslationY(corner >= 2 ? -ui.px(DRIFT_Y) : 0);
-        boolean hasLogo = bounceLogo != null && bounceLogo.getVisibility() == View.VISIBLE;
-        String elapsed = String.format(Locale.US, "%d:%02d", seconds / 60, seconds % 60);
-        badge.setText(hasLogo ? elapsed : "AdSnooze " + elapsed);
+        cornerBadge.setTranslationX(corner == 1 || corner == 2 ? -ui.px(DRIFT_X) : 0);
+        cornerBadge.setTranslationY(corner >= 2 ? -ui.px(DRIFT_Y) : 0);
+        badge.setText(String.format(Locale.US, "%d:%02d", seconds / 60, seconds % 60));
         main.postDelayed(tick, 1000);
     }
 
@@ -280,6 +308,7 @@ final class OverlayController {
         try { windows.removeView(layer); } catch (RuntimeException ignored) { }
         layer = null;
         bounceLogo = null;
+        cornerBadge = null;
         badge = null;
         params = null;
         bouncePlaced = false;

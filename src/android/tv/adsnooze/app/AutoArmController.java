@@ -8,10 +8,11 @@ import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 
-/** Main-looper state machine. Only an automatic start may schedule an automatic stop. */
+/** Main-looper state machine. Tracks foreground apps and hands ownership to Auto-Start when enabled. */
 final class AutoArmController {
     private static final long DEBOUNCE_MS = 1_500L;
-    private static final long DISARM_GRACE_MS = 60_000L;
+    private static final long DISARM_APP_GRACE_MS = 4_000L;
+    private static final long DISARM_HOME_GRACE_MS = 60_000L;
     private final Context ctx;
     private final Handler main;
     private final BooleanSupplier asleep;
@@ -24,6 +25,7 @@ final class AutoArmController {
     private String consentDeclinedForPkg;
     private String pendingConsent;
     private boolean autoArmed;
+    private boolean disarmFast;
 
     AutoArmController(Context ctx, Handler main, BooleanSupplier asleep, BiConsumer<Boolean, String> setDetection) {
         this.ctx = ctx;
@@ -46,14 +48,19 @@ final class AutoArmController {
 
     void configChanged() {
         main.removeCallbacks(evaluate);
-        if (Store.autoArmEnabled(ctx)) main.postDelayed(evaluate, DEBOUNCE_MS);
-        else stopTracking();
+        if (isAutoArmActive()) {
+            if (SnoozeService.detectionOn(ctx)) autoArmed = true;
+            main.postDelayed(evaluate, DEBOUNCE_MS);
+        } else {
+            stopTracking();
+        }
     }
 
     void manualToggle(boolean on) {
         stopTracking();
         if (on) {
             manualOffForPkg = consentDeclinedForPkg = null;
+            if (isSelected()) autoArmed = true;
         } else if (isSelected()) {
             manualOffForPkg = foreground;
         }
@@ -78,7 +85,12 @@ final class AutoArmController {
     private void stopTracking() {
         main.removeCallbacks(disarm);
         autoArmed = false;
+        disarmFast = false;
         pendingConsent = null;
+    }
+
+    private boolean isAutoArmActive() {
+        return Store.autoArmEnabled(ctx) && !Store.autoArmApps(ctx).isEmpty();
     }
 
     private boolean isSelected() {
@@ -89,25 +101,41 @@ final class AutoArmController {
         if (asleep.getAsBoolean()) return;
         if (isSelected()) {
             main.removeCallbacks(disarm);
+            disarmFast = false;
             if (!foreground.equals(manualOffForPkg)) manualOffForPkg = null;
             if (!foreground.equals(consentDeclinedForPkg)) consentDeclinedForPkg = null;
-            if (SnoozeService.detectionOn(ctx) || manualOffForPkg != null || consentDeclinedForPkg != null) return;
+            if (SnoozeService.detectionOn(ctx)) {
+                autoArmed = true;
+                return;
+            }
+            if (manualOffForPkg != null || consentDeclinedForPkg != null) return;
             autoArmed = true;
             pendingConsent = CaptureService.running ? null : foreground;
             setDetection.accept(true, "auto-arm: " + foreground);
         } else {
             manualOffForPkg = consentDeclinedForPkg = pendingConsent = null;
-            if (autoArmed && !main.hasCallbacks(disarm)) {
-                main.postDelayed(disarm, DISARM_GRACE_MS);
-                Store.log(ctx, "auto-arm: left armed apps, disarming in 60s");
+            if (autoArmed) {
+                boolean inOtherApp = foreground != null;
+                boolean scheduled = main.hasCallbacks(disarm);
+                if (!scheduled || (inOtherApp && !disarmFast)) {
+                    main.removeCallbacks(disarm);
+                    disarmFast = inOtherApp;
+                    long grace = inOtherApp ? DISARM_APP_GRACE_MS : DISARM_HOME_GRACE_MS;
+                    main.postDelayed(disarm, grace);
+                    Store.log(ctx, "auto-arm: left armed apps"
+                            + (inOtherApp ? " (" + foreground + "), disarming in 4s" : ", disarming in 60s"));
+                }
             }
         }
     }
 
     private void disarmIfAway() {
         if (!autoArmed || isSelected()) return;
+        boolean fast = disarmFast;
         stopTracking();
-        if (SnoozeService.detectionOn(ctx)) setDetection.accept(false, "auto-disarm (60s grace elapsed)");
+        if (SnoozeService.detectionOn(ctx)) {
+            setDetection.accept(false, fast ? "auto-disarm (switched app)" : "auto-disarm (60s grace elapsed)");
+        }
     }
 
     private boolean isTransientSystemPackage(String pkg) {

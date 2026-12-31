@@ -222,7 +222,7 @@ final class Store {
     }
 
     static boolean dimLogo(Context context) {
-        return intValue(context, "dim_logo", 1) == 1;
+        return intValue(context, "dim_logo", 0) == 1;
     }
 
     static float dimLevel(Context context, float fallback) {

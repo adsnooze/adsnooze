@@ -118,6 +118,14 @@ final class VolumeController {
         return audio.getStreamVolume(STREAM_MUSIC);
     }
 
+    private static void unmute(Context ctx, AudioManager audio) {
+        try {
+            audio.adjustStreamVolume(STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0);
+        } catch (RuntimeException e) {
+            Store.log(ctx, "adjustStreamVolume(UNMUTE) failed: " + e);
+        }
+    }
+
     private void duck(String why) {
         AudioFocusRequest request = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                 .setAudioAttributes(new AudioAttributes.Builder()
@@ -164,7 +172,10 @@ final class VolumeController {
             int applied = Store.intValue(ctx, APPLIED, -1);
             if (saved >= 0 && audio.getStreamVolume(STREAM_MUSIC) == applied
                     && (applied == 0 || !audio.isStreamMute(STREAM_MUSIC))) {
-                int level = setVolume(ctx, audio, Math.min(saved, quietLevel()));
+                int target = Math.min(saved, quietLevel());
+                if (target > 0 && (applied == 0 || audio.isStreamMute(STREAM_MUSIC))) unmute(ctx, audio);
+                int level = setVolume(ctx, audio, target);
+                if (target > 0 && audio.isStreamMute(STREAM_MUSIC)) unmute(ctx, audio);
                 Store.set(ctx, APPLIED, String.valueOf(level));
             }
         }
@@ -199,8 +210,11 @@ final class VolumeController {
         if (applied < 0) applied = Math.min(saved, quietLevel(ctx, audio.getStreamMaxVolume(STREAM_MUSIC)));
         // A route change during sleep can briefly report another output's level.
         if (now == applied && (applied == 0 || !audio.isStreamMute(STREAM_MUSIC))) {
+            boolean muted = saved > 0 && (applied == 0 || audio.isStreamMute(STREAM_MUSIC));
+            if (muted) unmute(ctx, audio);
             int restored = now == saved ? now : setVolume(ctx, audio, saved);
-            Store.log(ctx, why + ": restored volume " + now + " -> " + restored);
+            if (saved > 0 && audio.isStreamMute(STREAM_MUSIC)) unmute(ctx, audio);
+            Store.log(ctx, why + ": restored volume " + now + " -> " + restored + (muted ? " (unmuted)" : ""));
             if (restored == now && saved != now) return;
         } else if (sleeping) {
             Store.log(ctx, why + ": deferring volume restore until wake");

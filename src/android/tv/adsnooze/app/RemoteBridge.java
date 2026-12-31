@@ -72,7 +72,7 @@ final class RemoteBridge implements LanRemoteServer.Backend {
             data.put("hist_ad", intArrayJson(AudioTap.adHistorySnapshot()));
             data.put("hist_game", intArrayJson(AudioTap.gameHistorySnapshot()));
         }
-        int darkness = Math.max(90, Math.min(100, Math.round(Store.dimLevel(ctx, OverlayController.DEFAULT_DIM) * 100)));
+        int darkness = Math.max(0, Math.min(100, Math.round(Store.dimLevel(ctx, OverlayController.DEFAULT_DIM) * 100)));
         int level = volume.quietLevel();
         int max = volume.maxVolume();
         String mode = Store.string(ctx, "volume_mode", "auto");
@@ -222,7 +222,7 @@ final class RemoteBridge implements LanRemoteServer.Backend {
 
     @Override public String updateSettings(Map<String, String> params) {
         try {
-            Integer darkness = number(params.get("dim_pct"), 90, 100);
+            Integer darkness = number(params.get("dim_pct"), 0, 100);
             Integer quiet = number(params.get("quiet_vol"), 0, volume.maxVolume());
             String mode = params.get("audio_action");
             Boolean arm = bool(params.get("auto_arm_enabled"));
